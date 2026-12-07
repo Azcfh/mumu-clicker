@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 运行时生成的文件
+*.png
+*.log
+logs/
+shots/
+
+# 大文件 / 安装包 / APK
+dl/
+*.apk
+*.msi
+
+# 本地配置（含坐标/设置，可能不想推）
+gui_settings.json
+tap_coords.json
+
+# 临时脚本
+t.sh
+
+# IDE
+.idea/
+.vscode/
+*.swp
