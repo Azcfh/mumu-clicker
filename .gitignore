@@ -19,6 +19,7 @@ dl/
 # 本地配置（含坐标/设置，可能不想推）
 gui_settings.json
 tap_coords.json
+mumu_local.json
 
 # 临时脚本
 t.sh

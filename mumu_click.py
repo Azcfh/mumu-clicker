@@ -18,7 +18,8 @@ import subprocess
 import sys
 import time
 
-MUMU_MANAGER = r"D:\Program Files\Netease\MuMu\nx_main\MuMuManager.exe"
+from mumu_common import MUMU_MANAGER, ADB, adb_port
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 # keep coordinates physical regardless of display scaling
@@ -47,7 +48,7 @@ def instances():
             "index": idx,
             "name": val.get("name", f"MuMu {idx}"),
             "running": bool(val.get("is_process_started")),
-            "adb_port": 16384 + idx * 32,
+            "adb_port": adb_port(idx),
             "window": val.get("main_wnd"),
         })
     return sorted(items, key=lambda i: i["index"])

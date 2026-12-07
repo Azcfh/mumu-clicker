@@ -24,10 +24,10 @@ import sys
 import threading
 import time
 
-MUMU_MANAGER = r"D:\Program Files\Netease\MuMu\nx_main\MuMuManager.exe"
+from mumu_common import MUMU_MANAGER, ADB, adb_port
+
 PKG = "com.baitian.alx.alxsy.bt"
 SCREEN = (1920, 1080)          # landscape game surface
-ADB = "adb"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -107,7 +107,7 @@ def detect_target():
         print("!! 没有正在运行的实例")
         return False
     idx, name = insts[0]
-    S["serial"] = f"127.0.0.1:{16384 + idx * 32}"
+    S["serial"] = f"127.0.0.1:{adb_port(idx)}"
     subprocess.run([ADB, "connect", S["serial"]], capture_output=True)
     hits = find_window(name or "MuMu安卓设备")
     if hits:

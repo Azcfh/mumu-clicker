@@ -18,7 +18,8 @@ import sys
 import threading
 import time
 
-MUMU_MANAGER = r"D:\Program Files\Netease\MuMu\nx_main\MuMuManager.exe"
+from mumu_common import MUMU_MANAGER, ADB, adb_port
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 

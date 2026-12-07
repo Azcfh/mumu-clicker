@@ -11,13 +11,13 @@ import queue
 import subprocess
 import threading
 import time
+
+from mumu_common import MUMU_MANAGER, ADB, adb_port
 import tkinter as tk
 from tkinter import ttk
 
-MUMU_MANAGER = r"D:\Program Files\Netease\MuMu\nx_main\MuMuManager.exe"
 PKG = "com.baitian.alx.alxsy.bt"
 SCREEN = (1920, 1080)
-ADB = "adb"
 HERE = os.path.dirname(os.path.abspath(__file__))
 COORDS_FILE = os.path.join(HERE, "tap_coords.json")
 SETTINGS_FILE = os.path.join(HERE, "gui_settings.json")
@@ -91,7 +91,7 @@ class Engine:
             self.log("!! 没有正在运行的实例")
             return False
         idx, name = insts[0]
-        self.serial = f"127.0.0.1:{16384 + idx * 32}"
+        self.serial = f"127.0.0.1:{adb_port(idx)}"
         subprocess.run([ADB, "connect", self.serial], capture_output=True)
         hits = self._find_window(name or "MuMu安卓设备")
         if hits:
