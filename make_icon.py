@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """生成应用图标：assets/icon.ico（多尺寸）。"""
 import os
 from PIL import Image, ImageDraw

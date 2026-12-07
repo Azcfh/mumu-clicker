@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """模拟器连点器 — 启动器 / 托盘主程序。
 
 行为：

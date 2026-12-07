@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """Pattern key/tap driver for MuMu.
 
 Default mode is 'adb': taps go straight into the emulator, so the MuMu window

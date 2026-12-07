@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """共享配置：自动探测 MuMu 安装位置、adb 端口规则、依赖命令。
 
 优先级：

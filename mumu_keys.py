@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 2"""Press keyboard keys 1/2/3 in a loop for the MuMu emulator.
 
 MuMu's 键鼠设置 maps keys to tap points; this script just sends real key

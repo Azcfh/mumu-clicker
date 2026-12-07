@@ -101,3 +101,11 @@ MuMu 实例的 adb 端口为 `16384 + 实例编号 × 32`：
 ## aola/ 子目录
 
 奥拉星手游自动化机器人（OCR + 状态机），依赖 `opencv-python`、`rapidocr-onnxruntime`。
+
+## 许可证
+
+本项目采用 **GNU General Public License v3.0**（GPL-3.0-only）。
+
+Copyright (C) 2026 **Azcfh**
+
+完整条款见 [LICENSE](LICENSE)。分发或修改本软件时需保留版权声明，并以相同许可证开源。

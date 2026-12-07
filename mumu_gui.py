@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """MuMu 序列点击器 — 图形界面。
 
 功能：

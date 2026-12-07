@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """全局热键（RegisterHotKey + 消息循环线程）。
 
 用法：

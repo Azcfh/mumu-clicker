@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """Interactive key driver for MuMu: press keys in the console, the emulator gets them.
 
 Single keypress in this console is forwarded to the emulator immediately

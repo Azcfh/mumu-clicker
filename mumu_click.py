@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """Cycle clicks across MuMu emulator instances, in index order.
 
 Two click modes:

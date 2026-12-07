@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """自安装 / 卸载逻辑。
 
 单文件 exe 首次运行时把自己复制到安装目录（默认 %LOCALAPPDATA%\\MumuClicker，

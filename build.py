@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Azcfh
 """打包成单文件 exe：dist/MumuClicker.exe
 
 用法：
