@@ -10,9 +10,38 @@ import glob
 import json
 import os
 import shutil
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOCAL_CFG = os.path.join(HERE, "mumu_local.json")
+
+
+def is_frozen():
+    return getattr(sys, "frozen", False)
+
+
+def data_dir():
+    """运行时可写目录：打包后放 %APPDATA%\\MumuClicker，源码模式放项目目录。"""
+    if is_frozen():
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        d = os.path.join(base, "MumuClicker")
+    else:
+        d = HERE
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def resource_path(rel):
+    """只读资源（图标等）：打包后从 sys._MEIPASS 取。"""
+    base = getattr(sys, "_MEIPASS", HERE)
+    return os.path.join(base, rel)
+
+
+def _local_cfg_paths():
+    p = [LOCAL_CFG]
+    if is_frozen():
+        p.append(os.path.join(data_dir(), "mumu_local.json"))
+    return p
 
 
 def _candidates():
@@ -20,14 +49,15 @@ def _candidates():
     env = os.environ.get("MUMU_MANAGER") or os.environ.get("MUMU_PATH")
     if env:
         out.append(env if env.lower().endswith("mumumanager.exe") else os.path.join(env, "nx_main", "MuMuManager.exe"))
-    if os.path.exists(LOCAL_CFG):
-        try:
-            cfg = json.load(open(LOCAL_CFG, encoding="utf-8"))
-            p = cfg.get("mumu_manager") or cfg.get("path")
-            if p:
-                out.append(p if p.lower().endswith("exe") else os.path.join(p, "nx_main", "MuMuManager.exe"))
-        except Exception:
-            pass
+    for cfg_path in _local_cfg_paths():
+        if os.path.exists(cfg_path):
+            try:
+                cfg = json.load(open(cfg_path, encoding="utf-8"))
+                p = cfg.get("mumu_manager") or cfg.get("path")
+                if p:
+                    out.append(p if p.lower().endswith("exe") else os.path.join(p, "nx_main", "MuMuManager.exe"))
+            except Exception:
+                pass
     pf = [
         os.environ.get("ProgramFiles", "C:\\Program Files"),
         os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)"),

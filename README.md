@@ -23,14 +23,37 @@ MuMu 模拟器自动化点击工具集。支持后台 adb 点击（不抢焦点�
 
 依赖（仅 `aola/` 用）：`opencv-python`、`rapidocr-onnxruntime`。连点器本身只用标准库 + tkinter。
 
-## 快速开始
+## 安装（推荐）
+
+下载 `MumuClicker.exe`，双击运行：
+
+1. 弹出安装向导，选择是否创建桌面快捷方式 / 开机自启
+2. 自动安装到 `%LOCALAPPDATA%\MumuClicker`
+3. 安装完成后自动启动
+
+启动后：
+- 关闭窗口 = 收进**系统托盘**，双击托盘图标重新打开
+- 托盘右键菜单：显示窗口 / 开始停止 / 打开安装目录 / 退出
+- 卸载：控制面板「应用和功能」里找到「模拟器连点器」
+
+## 从源码运行
 
 ```bash
-# 启动图形界面
+pip install -r requirements.txt
+python mumu_app.py      # 启动器 + 托盘
+
+# 或者只跑界面
 python mumu_gui.py
 
 # 命令行一次性运行
 python mumu_seq.py --seq 123321 --hz 6 --round 1
+```
+
+## 打包 exe
+
+```bash
+python build.py --clean
+# 产物: dist/MumuClicker.exe
 ```
 
 ## 环境配置（换电脑不用改代码）

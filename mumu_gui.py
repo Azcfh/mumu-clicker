@@ -12,15 +12,15 @@ import subprocess
 import threading
 import time
 
-from mumu_common import MUMU_MANAGER, ADB, adb_port
+from mumu_common import MUMU_MANAGER, ADB, adb_port, data_dir
 import tkinter as tk
 from tkinter import ttk
 
 PKG = "com.baitian.alx.alxsy.bt"
 SCREEN = (1920, 1080)
 HERE = os.path.dirname(os.path.abspath(__file__))
-COORDS_FILE = os.path.join(HERE, "tap_coords.json")
-SETTINGS_FILE = os.path.join(HERE, "gui_settings.json")
+COORDS_FILE = os.path.join(data_dir(), "tap_coords.json")
+SETTINGS_FILE = os.path.join(data_dir(), "gui_settings.json")
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 try:
@@ -78,8 +78,16 @@ class Engine:
 
     # ---------------- device ----------------
     def detect(self):
-        out = subprocess.run([MUMU_MANAGER, "info", "-v", "all"],
-                             capture_output=True, text=True, encoding="utf-8", errors="ignore")
+        if not MUMU_MANAGER:
+            self.log("!! 没找到 MuMu，请设置 MUMU_MANAGER 或写 mumu_local.json")
+            return False
+        try:
+            out = subprocess.run([MUMU_MANAGER, "info", "-v", "all"],
+                                 capture_output=True, text=True, encoding="utf-8",
+                                 errors="ignore", timeout=25)
+        except Exception as e:
+            self.log(f"!! 调用 MuMuManager 失败: {e}")
+            return False
         try:
             data = json.loads(out.stdout)
         except Exception:
