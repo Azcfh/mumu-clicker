@@ -208,6 +208,12 @@ class Launcher(mumu_gui.App):
     def quit_all(self):
         self.eng.stop()
         self.save_settings()
+        self.profiles.save()
+        if self.hotkey:
+            try:
+                self.hotkey.stop()
+            except Exception:
+                pass
         if self.tray:
             try:
                 self.tray.stop()

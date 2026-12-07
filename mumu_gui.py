@@ -1,36 +1,39 @@
-"""MuMu 序列点击器 — 图形控制面板.
+"""MuMu 序列点击器 — 图形界面。
 
-后台点击走 adb，不抢焦点、不弹窗口，模拟器可以丢在后台。
-频率/序列运行中改也立即生效。
+功能：
+  * 多套配置方案切换（profiles.json）
+  * 序列模式（统一频率）或时间轴模式（每步单独间隔）
+  * adb 后台点击 / 真实按键
+  * 全局热键 Ctrl+Alt+M 唤起或隐藏窗口
+  * MuMu 未启动时提示并可一键拉起
 """
 import ctypes
 import ctypes.wintypes as wt
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
-
-from mumu_common import MUMU_MANAGER, ADB, adb_port, data_dir
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
+
+import hotkey
+from mumu_common import MUMU_MANAGER, ADB, adb_port, data_dir, find_launcher
 
 PKG = "com.baitian.alx.alxsy.bt"
 SCREEN = (1920, 1080)
 HERE = os.path.dirname(os.path.abspath(__file__))
 COORDS_FILE = os.path.join(data_dir(), "tap_coords.json")
 SETTINGS_FILE = os.path.join(data_dir(), "gui_settings.json")
+PROFILES_FILE = os.path.join(data_dir(), "profiles.json")
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
 except Exception:
     user32.SetProcessDPIAware()
-
-KEYS = {c: None for c in "1234567890"}
-KEYS.update({c: None for c in "qerfg"})
-KEYS["space"] = None
 
 VK = {
     "1": (0x31, 0x02), "2": (0x32, 0x03), "3": (0x33, 0x04),
@@ -43,6 +46,15 @@ VK = {
 
 EnumProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
+HOTKEYS = {
+    "Ctrl+Shift+M": (hotkey.MOD_CONTROL | hotkey.MOD_SHIFT | hotkey.MOD_NOREPEAT, 0x4D),
+    "Ctrl+Shift+H": (hotkey.MOD_CONTROL | hotkey.MOD_SHIFT | hotkey.MOD_NOREPEAT, 0x48),
+    "Ctrl+Shift+F9": (hotkey.MOD_CONTROL | hotkey.MOD_SHIFT | hotkey.MOD_NOREPEAT, 0x78),
+    "Ctrl+Alt+M": (hotkey.MOD_CONTROL | hotkey.MOD_ALT | hotkey.MOD_NOREPEAT, 0x4D),
+    "Ctrl+Alt+F9": (hotkey.MOD_CONTROL | hotkey.MOD_ALT | hotkey.MOD_NOREPEAT, 0x78),
+}
+HOTKEY_LABEL = "Ctrl+Shift+M"
+
 
 def normalize(raw):
     out = []
@@ -54,9 +66,29 @@ def normalize(raw):
     return "".join(out)
 
 
-class Engine:
-    """Owns the worker thread; GUI only reads/writes plain attributes."""
+def parse_timeline(text, default_ms):
+    """每行：键 [毫秒]，例如 `1 200` / `2:150` / `3`。返回 [(key, ms)]。"""
+    steps = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [p for p in re.split(r"[\s,:;]+", line) if p]
+        if not parts:
+            continue
+        key = normalize(parts[0])
+        if not key:
+            continue
+        ms = default_ms
+        if len(parts) > 1 and parts[1].replace(".", "").isdigit():
+            v = float(parts[1])
+            ms = int(v * 1000) if v < 20 else int(v)   # 0.2 视为秒
+        steps.append((key[0], max(0, ms)))
+    return steps
 
+
+# ---------------------------------------------------------------- Engine
+class Engine:
     def __init__(self, log):
         self.log = log
         self.lock = threading.Lock()
@@ -71,12 +103,14 @@ class Engine:
         self.sent = 0
         self.rounds = 0
         self.running = False
+        self.use_timeline = False
+        self.timeline = []
         self._stop = threading.Event()
         self._thread = None
         self.started = 0.0
         self.paused = 0.0
 
-    # ---------------- device ----------------
+    # ---------------- 设备 ----------------
     def detect(self):
         if not MUMU_MANAGER:
             self.log("!! 没找到 MuMu，请设置 MUMU_MANAGER 或写 mumu_local.json")
@@ -104,8 +138,33 @@ class Engine:
         hits = self._find_window(name or "MuMu安卓设备")
         if hits:
             self.hwnd, self.title = hits[0]
-        self.log(f"实例 {idx}  adb={self.serial}  窗口={'已找到' if hits else '隐藏/托盘'}")
+        self.log(f"实例 {idx}  adb={self.serial}  窗口={'已找到' if hits else '隐藏/托盘（adb 模式照常可用）'}")
         return True
+
+    def running_instances(self):
+        if not MUMU_MANAGER:
+            return []
+        try:
+            out = subprocess.run([MUMU_MANAGER, "info", "-v", "all"],
+                                 capture_output=True, text=True, encoding="utf-8",
+                                 errors="ignore", timeout=20)
+            data = json.loads(out.stdout)
+            return [k for k, v in data.items() if v.get("is_process_started")]
+        except Exception:
+            return []
+
+    def launch_mumu(self):
+        exe = find_launcher()
+        if not exe:
+            self.log("!! 没找到 MuMu 启动器")
+            return False
+        try:
+            subprocess.Popen([exe], close_fds=True)
+            self.log(f"已启动 MuMu: {exe}")
+            return True
+        except Exception as e:
+            self.log(f"!! 启动 MuMu 失败: {e}")
+            return False
 
     def _find_window(self, prefix):
         hits = []
@@ -136,7 +195,7 @@ class Engine:
         user32.GetWindowRect(self.hwnd, ctypes.byref(r))
         return r.left, r.top, r.right - r.left, r.bottom - r.top
 
-    # ---------------- coords ----------------
+    # ---------------- 坐标 ----------------
     def load_coords(self):
         coords, scheme = {}, "?"
         base = os.path.join(os.environ.get("APPDATA", ""), "Netease", "MuMuPlayer", "data", "keymapConfig")
@@ -171,13 +230,13 @@ class Engine:
         json.dump(ov, open(COORDS_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         self.coords[key] = xy
 
-    # ---------------- input ----------------
+    # ---------------- 输入 ----------------
     def tap(self, x, y):
         for _ in range(2):
             try:
                 p = subprocess.run([ADB, "-s", self.serial, "shell",
                                     f"input touchscreen tap {int(x)} {int(y)}"],
-                                   capture_output=True, text=True, timeout=15)
+                                   capture_output=True, text=True, timeout=8)
             except subprocess.TimeoutExpired:
                 p = None
             if p is not None and "not found" not in ((p.stdout or "") + (p.stderr or "")):
@@ -203,6 +262,8 @@ class Engine:
         return True
 
     def press(self, ch):
+        if not self.serial:
+            return False
         if self.mode == "adb":
             xy = self.coords.get(ch)
             if xy and self.tap(*xy):
@@ -213,17 +274,37 @@ class Engine:
             return True
         return False
 
-    # ---------------- loop ----------------
+    # ---------------- 循环 ----------------
     def _worker(self):
         self.started = time.time()
         self.sent = 0
         self.rounds = 0
         self.paused = 0.0
-        idx, last = 0, None
+        idx, last_pat, last_tl = 0, None, None
         while not self._stop.is_set():
+            if self.use_timeline:
+                steps = list(self.timeline)
+                if not steps:
+                    if self._stop.wait(0.2):
+                        break
+                    continue
+                for ch, ms in steps:
+                    if self._stop.is_set():
+                        break
+                    t0 = time.time()
+                    self.press(ch)
+                    remain = ms / 1000.0 - (time.time() - t0)
+                    if remain > 0 and self._stop.wait(remain):
+                        break
+                self.rounds += 1
+                t1 = time.time()
+                self._stop.wait(self.gap)
+                self.paused += time.time() - t1
+                continue
+
             pat = self.pattern
-            if pat != last:
-                idx, last = 0, pat
+            if pat != last_pat:
+                idx, last_pat = 0, pat
                 if not pat:
                     self._stop.wait(0.2)
                     continue
@@ -244,13 +325,16 @@ class Engine:
         self.running = False
 
     def start(self):
-        if self.running or not self.pattern:
+        if self.running:
+            return
+        if not (self.timeline if self.use_timeline else self.pattern):
             return
         self._stop = threading.Event()
         self.running = True
         self._thread = threading.Thread(target=self._worker, daemon=True)
         self._thread.start()
-        self.log(f"[开始] {self.pattern}  {self.hz}次/秒  间隔{self.gap}s  模式={self.mode}")
+        desc = f"时间轴 {len(self.timeline)} 步" if self.use_timeline else f"{self.pattern}  {self.hz}次/秒"
+        self.log(f"[开始] {desc}  轮间隔{self.gap}s  模式={self.mode}")
 
     def stop(self):
         if self.running:
@@ -264,100 +348,221 @@ class Engine:
     def rate(self):
         if not self.running:
             return 0.0
-        el = max(0.001, time.time() - self.started)
-        return self.sent / el
+        return self.sent / max(0.001, time.time() - self.started)
 
 
+# ---------------------------------------------------------------- 配置方案
+DEFAULT_PROFILE = {
+    "pattern": "123321", "hz": 6.0, "gap": 1.0, "mode": "adb",
+    "use_timeline": False, "timeline": "1 200\n2 200\n3 200",
+}
+
+
+class ProfileStore:
+    def __init__(self, path=PROFILES_FILE):
+        self.path = path
+        self.data = {"current": "默认", "profiles": {"默认": dict(DEFAULT_PROFILE)}}
+        self.load()
+
+    def load(self):
+        try:
+            d = json.load(open(self.path, encoding="utf-8"))
+            if "profiles" in d and d["profiles"]:
+                self.data = d
+        except Exception:
+            pass
+
+    def save(self):
+        try:
+            json.dump(self.data, open(self.path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        except Exception:
+            pass
+
+    @property
+    def names(self):
+        return list(self.data["profiles"].keys())
+
+    @property
+    def current(self):
+        return self.data.get("current", self.names[0])
+
+    def set_current(self, name):
+        self.data["current"] = name
+
+    def get(self, name):
+        return dict(self.data["profiles"].get(name, DEFAULT_PROFILE))
+
+    def put(self, name, cfg):
+        self.data["profiles"][name] = dict(cfg)
+        self.data["current"] = name
+        self.save()
+
+    def delete(self, name):
+        if len(self.data["profiles"]) <= 1:
+            return False
+        self.data["profiles"].pop(name, None)
+        self.data["current"] = self.names[0]
+        self.save()
+        return True
+
+
+# ---------------------------------------------------------------- App
 class App:
     def __init__(self, root):
         self.root = root
         root.title("MuMu 序列点击器")
         root.resizable(False, False)
-        root.attributes("-topmost", False)
 
-        self.q = queue.Queue()
+        self.q = queue.Queue()          # 日志队列
+        self.events = queue.Queue()     # 热键等跨线程事件
         self.eng = Engine(self.log)
+        self.profiles = ProfileStore()
         self.cal_key = tk.StringVar(value="1")
         self.countdown = 0
+        self.hotkey = None
 
         self._build()
         self.eng.detect()
         self.eng.load_coords()
-        self._load_settings()
+        self._load_profile(self.profiles.current)
         self._refresh_coords()
+        self._load_settings()
+        self._start_hotkey()
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(200, self._tick)
 
-    # ---------------- ui ----------------
+    # ---------------- 构建界面 ----------------
     def _build(self):
-        pad = {"padx": 8, "pady": 4}
-        frm = ttk.Frame(self.root, padding=10)
-        frm.grid(row=0, column=0, sticky="nsew")
+        pad = {"padx": 6, "pady": 3}
+        outer = ttk.Frame(self.root, padding=10)
+        outer.grid(row=0, column=0, sticky="nsew")
 
+        # 方案行
+        prof = ttk.Frame(outer)
+        prof.grid(row=0, column=0, sticky="we", pady=(0, 6))
+        ttk.Label(prof, text="配置方案").grid(row=0, column=0, padx=(0, 6))
+        self.var_profile = tk.StringVar()
+        self.cmb_profile = ttk.Combobox(prof, textvariable=self.var_profile,
+                                        values=self.profiles.names, state="readonly", width=18)
+        self.cmb_profile.grid(row=0, column=1)
+        self.cmb_profile.bind("<<ComboboxSelected>>", self._on_profile_change)
+        ttk.Button(prof, text="保存", width=6, command=self.on_save_profile).grid(row=0, column=2, padx=4)
+        ttk.Button(prof, text="另存为", width=8, command=self.on_new_profile).grid(row=0, column=3, padx=4)
+        ttk.Button(prof, text="删除", width=6, command=self.on_delete_profile).grid(row=0, column=4, padx=4)
+
+        nb = ttk.Notebook(outer)
+        nb.grid(row=1, column=0, sticky="nsew")
+        self.nb = nb
+
+        # --- 序列页 ---
+        page1 = ttk.Frame(nb, padding=10)
+        nb.add(page1, text="  序列  ")
+        ttk.Label(page1, text="按键序列").grid(row=0, column=0, sticky="w", **pad)
         self.var_pat = tk.StringVar(value="123321")
-        self.var_hz = tk.StringVar(value="6")
-        self.var_gap = tk.StringVar(value="1")
-        self.var_mode = tk.StringVar(value="adb")
-
-        ttk.Label(frm, text="序列").grid(row=0, column=0, sticky="w", **pad)
-        e = ttk.Entry(frm, textvariable=self.var_pat, width=28, font=("Consolas", 12))
-        e.grid(row=0, column=1, columnspan=2, sticky="we", **pad)
+        ttk.Entry(page1, textvariable=self.var_pat, width=40,
+                  font=("Consolas", 12)).grid(row=0, column=1, columnspan=3, sticky="we", **pad)
         self.var_pat.trace_add("write", self._on_pat)
 
-        ttk.Label(frm, text="频率 (次/秒)").grid(row=1, column=0, sticky="w", **pad)
-        ttk.Entry(frm, textvariable=self.var_hz, width=8).grid(row=1, column=1, sticky="w", **pad)
-        ttk.Label(frm, text="轮间隔 (秒)").grid(row=1, column=2, sticky="e", **pad)
-        ttk.Entry(frm, textvariable=self.var_gap, width=8).grid(row=1, column=3, sticky="w", **pad)
+        ttk.Label(page1, text="频率").grid(row=1, column=0, sticky="w", **pad)
+        self.var_hz = tk.StringVar(value="6")
+        ttk.Entry(page1, textvariable=self.var_hz, width=8).grid(row=1, column=1, sticky="w", **pad)
+        ttk.Label(page1, text="次/秒").grid(row=1, column=2, sticky="w")
         self.var_hz.trace_add("write", self._on_num)
+
+        ttk.Label(page1, text="轮间隔").grid(row=2, column=0, sticky="w", **pad)
+        self.var_gap = tk.StringVar(value="1")
+        ttk.Entry(page1, textvariable=self.var_gap, width=8).grid(row=2, column=1, sticky="w", **pad)
+        ttk.Label(page1, text="秒").grid(row=2, column=2, sticky="w")
         self.var_gap.trace_add("write", self._on_num)
 
-        box = ttk.LabelFrame(frm, text="点击方式", padding=6)
-        box.grid(row=2, column=0, columnspan=4, sticky="we", padx=8, pady=6)
+        # --- 时间轴页 ---
+        page2 = ttk.Frame(nb, padding=10)
+        nb.add(page2, text="  时间轴  ")
+        self.var_tl = tk.BooleanVar(value=False)
+        ttk.Checkbutton(page2, text="启用时间轴（忽略上面的频率，按每步间隔执行）",
+                        variable=self.var_tl, command=self._on_timeline_toggle).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(page2, text="每行一步：键 [毫秒]，例如", foreground="#666").grid(
+            row=1, column=0, sticky="w", pady=(8, 2))
+        ttk.Label(page2, text="1 200      → 按 1，等 200ms\n2:150      → 按 2，等 150ms\n3          → 按 3，用默认间隔",
+                  font=("Consolas", 9), foreground="#666", justify="left").grid(
+            row=2, column=0, columnspan=2, sticky="w")
+        self.txt_tl = tk.Text(page2, width=46, height=8, font=("Consolas", 11))
+        self.txt_tl.grid(row=3, column=0, columnspan=2, sticky="we", pady=(6, 0))
+        self.txt_tl.bind("<KeyRelease>", lambda e: self._on_timeline_edit())
+
+        # --- 坐标页 ---
+        page3 = ttk.Frame(nb, padding=10)
+        nb.add(page3, text="  坐标  ")
+        ttk.Label(page3, text="键").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(page3, textvariable=self.cal_key, values=sorted(VK),
+                     width=6, state="readonly").grid(row=0, column=1, padx=6)
+        ttk.Button(page3, text="3 秒计时校准", command=self.on_cal).grid(row=0, column=2, padx=6)
+        self.lbl_cal = ttk.Label(page3, text="", foreground="#555")
+        self.lbl_cal.grid(row=0, column=3, sticky="w")
+        self.lbl_coords = ttk.Label(page3, text="", font=("Consolas", 9),
+                                    wraplength=430, justify="left")
+        self.lbl_coords.grid(row=1, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        ttk.Label(page3, text="校准需先打开模拟器窗口；完成后坐标存入 tap_coords.json。",
+                  foreground="#888").grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 0))
+
+        # --- 设置页 ---
+        page4 = ttk.Frame(nb, padding=10)
+        nb.add(page4, text="  设置  ")
+        ttk.Label(page4, text="全局热键（唤起 / 隐藏窗口）",
+                  font=("Microsoft YaHei UI", 10)).grid(row=0, column=0, sticky="w")
+        self.var_hotkey = tk.StringVar(value=HOTKEY_LABEL)
+        cmb_hk = ttk.Combobox(page4, textvariable=self.var_hotkey, values=list(HOTKEYS),
+                              state="readonly", width=16)
+        cmb_hk.grid(row=0, column=1, sticky="w", padx=8)
+        cmb_hk.bind("<<ComboboxSelected>>", lambda e: self._register_hotkey())
+        self.lbl_hotkey = ttk.Label(page4, text="", foreground="#888")
+        self.lbl_hotkey.grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 12))
+
+        ttk.Label(page4, text="MuMu 状态").grid(row=2, column=0, sticky="w")
+        self.lbl_mumu = ttk.Label(page4, text="检测中…", foreground="#888")
+        self.lbl_mumu.grid(row=2, column=1, sticky="w", padx=8)
+        ttk.Button(page4, text="重新检测", command=self.on_detect).grid(row=3, column=0, sticky="w", pady=4)
+        ttk.Button(page4, text="启动 MuMu", command=self.on_launch_mumu).grid(row=3, column=1, sticky="w", padx=8)
+
+        # --- 点击方式 ---
+        box = ttk.LabelFrame(outer, text="点击方式", padding=6)
+        box.grid(row=2, column=0, sticky="we", pady=(8, 4))
+        self.var_mode = tk.StringVar(value="adb")
         ttk.Radiobutton(box, text="后台点击 (adb，不抢焦点)", value="adb",
                         variable=self.var_mode, command=self._on_mode).grid(row=0, column=0, sticky="w")
         ttk.Radiobutton(box, text="真实按键 (需要前台)", value="key",
-                        variable=self.var_mode, command=self._on_mode).grid(row=0, column=1, sticky="w", padx=12)
+                        variable=self.var_mode, command=self._on_mode).grid(row=0, column=1, sticky="w", padx=14)
 
-        btns = ttk.Frame(frm)
-        btns.grid(row=3, column=0, columnspan=4, sticky="we", padx=8, pady=2)
+        # --- 按钮 ---
+        btns = ttk.Frame(outer)
+        btns.grid(row=3, column=0, sticky="we", pady=4)
         self.btn_start = ttk.Button(btns, text="▶ 开始", command=self.on_start)
         self.btn_start.grid(row=0, column=0, padx=(0, 6))
         self.btn_stop = ttk.Button(btns, text="■ 停止", command=self.on_stop, state="disabled")
         self.btn_stop.grid(row=0, column=1, padx=6)
         ttk.Button(btns, text="测试一次", command=self.on_test).grid(row=0, column=2, padx=6)
-        ttk.Button(btns, text="重新识别", command=self.on_detect).grid(row=0, column=3, padx=6)
 
-        stat = ttk.LabelFrame(frm, text="状态", padding=6)
-        stat.grid(row=4, column=0, columnspan=4, sticky="we", padx=8, pady=6)
+        # --- 状态 ---
+        stat = ttk.LabelFrame(outer, text="状态", padding=6)
+        stat.grid(row=4, column=0, sticky="we", pady=4)
         self.lbl_state = ttk.Label(stat, text="已停止", font=("Microsoft YaHei UI", 10, "bold"))
         self.lbl_state.grid(row=0, column=0, sticky="w")
         self.lbl_count = ttk.Label(stat, text="轮数 0   点击 0   0.0 次/秒", font=("Consolas", 10))
         self.lbl_count.grid(row=0, column=1, sticky="e", padx=20)
 
-        cal = ttk.LabelFrame(frm, text="校准坐标（把映射点对准游戏按钮）", padding=6)
-        cal.grid(row=5, column=0, columnspan=4, sticky="we", padx=8, pady=6)
-        ttk.Label(cal, text="键").grid(row=0, column=0)
-        ttk.Combobox(cal, textvariable=self.cal_key, values=sorted(V2 for V2 in VK),
-                     width=5, state="readonly").grid(row=0, column=1, padx=6)
-        ttk.Button(cal, text="3 秒计时校准", command=self.on_cal).grid(row=0, column=2, padx=6)
-        self.lbl_cal = ttk.Label(cal, text="", foreground="#555")
-        self.lbl_cal.grid(row=0, column=3, padx=8)
-        self.lbl_coords = ttk.Label(cal, text="", font=("Consolas", 9), wraplength=520, justify="left")
-        self.lbl_coords.grid(row=1, column=0, columnspan=4, sticky="w", pady=(6, 0))
-
-        logf = ttk.LabelFrame(frm, text="日志", padding=4)
-        logf.grid(row=6, column=0, columnspan=4, sticky="nsew", padx=8, pady=(0, 4))
-        self.txt = tk.Text(logf, height=7, width=72, font=("Consolas", 9), state="disabled")
+        # --- 日志 ---
+        logf = ttk.LabelFrame(outer, text="日志", padding=4)
+        logf.grid(row=5, column=0, sticky="nsew", pady=(4, 0))
+        self.txt = tk.Text(logf, height=6, width=64, font=("Consolas", 9), state="disabled")
         self.txt.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(logf, command=self.txt.yview)
         sb.grid(row=0, column=1, sticky="ns")
         self.txt.configure(yscrollcommand=sb.set)
 
-    # ---------------- callbacks ----------------
+    # ---------------- 事件 ----------------
     def _on_pat(self, *_):
-        pat = normalize(self.var_pat.get())
-        self.eng.pattern = pat
-        if pat and pat != self.var_pat.get():
-            self.lbl_cal.configure(text=f"归一化: {pat}")
+        self.eng.pattern = normalize(self.var_pat.get())
 
     def _on_num(self, *_):
         try:
@@ -373,18 +578,146 @@ class App:
         self.eng.mode = self.var_mode.get()
         self.log(f"模式: {self.eng.mode}" + ("（后台）" if self.eng.mode == "adb" else "（前台按键）"))
 
+    def _on_timeline_toggle(self):
+        self.eng.use_timeline = self.var_tl.get()
+        self._on_timeline_edit()
+        self.log(f"时间轴: {'启用' if self.eng.use_timeline else '关闭'}")
+
+    def _on_timeline_edit(self):
+        default_ms = int(1000 / max(0.1, self.eng.hz))
+        self.eng.timeline = parse_timeline(self.txt_tl.get("1.0", "end"), default_ms)
+
+    # ---------------- 方案 ----------------
+    def _collect_config(self):
+        return {
+            "pattern": self.var_pat.get(),
+            "hz": self.var_hz.get(),
+            "gap": self.var_gap.get(),
+            "mode": self.var_mode.get(),
+            "use_timeline": self.var_tl.get(),
+            "timeline": self.txt_tl.get("1.0", "end").rstrip("\n"),
+        }
+
+    def _load_profile(self, name):
+        cfg = self.profiles.get(name)
+        self.profiles.set_current(name)
+        self.var_profile.set(name)
+        self.cmb_profile.configure(values=self.profiles.names)
+        self.var_pat.set(cfg.get("pattern", "123321"))
+        self.var_hz.set(str(cfg.get("hz", 6)))
+        self.var_gap.set(str(cfg.get("gap", 1)))
+        self.var_mode.set(cfg.get("mode", "adb"))
+        self.var_tl.set(bool(cfg.get("use_timeline", False)))
+        self.txt_tl.delete("1.0", "end")
+        self.txt_tl.insert("1.0", cfg.get("timeline", "1 200\n2 200\n3 200"))
+        self._on_pat()
+        self._on_num()
+        self._on_mode()
+        self.eng.use_timeline = self.var_tl.get()
+        self._on_timeline_edit()
+        self.log(f"载入方案: {name}")
+
+    def _on_profile_change(self, *_):
+        name = self.var_profile.get()
+        if name and name != self.profiles.current:
+            self._load_profile(name)
+
+    def on_save_profile(self):
+        name = self.profiles.current
+        self.profiles.put(name, self._collect_config())
+        self.cmb_profile.configure(values=self.profiles.names)
+        self.log(f"方案已保存: {name}")
+
+    def on_new_profile(self):
+        from tkinter import simpledialog
+        name = simpledialog.askstring("另存为", "方案名称：", parent=self.root)
+        if not name:
+            return
+        name = name.strip()
+        if not name:
+            return
+        self.profiles.put(name, self._collect_config())
+        self._load_profile(name)
+        self.log(f"新建方案: {name}")
+
+    def on_delete_profile(self):
+        name = self.profiles.current
+        if len(self.profiles.names) <= 1:
+            messagebox.showinfo("删除方案", "至少要保留一个方案")
+            return
+        if not messagebox.askyesno("删除方案", f"确定删除方案「{name}」？"):
+            return
+        self.profiles.delete(name)
+        self._load_profile(self.profiles.current)
+        self.log(f"已删除方案: {name}")
+
+    # ---------------- 热键 ----------------
+    def _start_hotkey(self):
+        self._register_hotkey()
+
+    def _register_hotkey(self):
+        """按当前选择注册；失败则依次尝试其它组合。"""
+        if self.hotkey:
+            try:
+                self.hotkey.stop()
+            except Exception:
+                pass
+            self.hotkey = None
+        preferred = self.var_hotkey.get() or HOTKEY_LABEL
+        order = [preferred] + [k for k in HOTKEYS if k != preferred]
+        for name in order:
+            mods, vk = HOTKEYS[name]
+            hk = hotkey.GlobalHotkey(lambda: self.events.put("toggle"), vk=vk, mods=mods)
+            hk.start()
+            time.sleep(0.12)
+            if hk.ok:
+                self.hotkey = hk
+                self.var_hotkey.set(name)
+                self.lbl_hotkey.configure(text=f"热键已注册：{name}", foreground="#1a7f37")
+                self.log(f"热键: {name}")
+                return
+            hk.stop()
+        self.lbl_hotkey.configure(text="热键全部被占用，可换一组试试", foreground="#c00")
+
+    # ---------------- 操作 ----------------
     def on_start(self):
         self._on_pat()
         self._on_num()
-        if not self.eng.pattern:
-            self.log("!! 序列为空")
-            return
+        self._on_timeline_edit()
+
         if self.eng.running:
-            self.log(f"[更新] {self.eng.pattern} {self.eng.hz}次/秒 立即生效")
+            self.log("[更新] 参数已即时生效")
+            self.on_save_profile()
             return
+
+        if self.var_tl.get() and not self.eng.timeline:
+            messagebox.showwarning("时间轴", "时间轴内容为空或格式不对")
+            return
+        if not self.var_tl.get() and not self.eng.pattern:
+            messagebox.showwarning("序列", "序列为空")
+            return
+
+        if not self.eng.running_instances():
+            if messagebox.askyesno("MuMu 未启动",
+                                   "没有检测到正在运行的 MuMu 实例。\n是否现在启动模拟器？"):
+                self.eng.launch_mumu()
+                self.lbl_mumu.configure(text="已请求启动，等待就绪…", foreground="#b60")
+                self.root.after(8000, self._retry_start)
+            return
+
         self.eng.start()
         self.btn_start.configure(text="▶ 应用修改", state="normal")
         self.btn_stop.configure(state="normal")
+        self.on_save_profile()
+
+    def _retry_start(self):
+        if self.eng.detect():
+            self.lbl_mumu.configure(text="运行中", foreground="#1a7f37")
+            self.eng.start()
+            self.btn_stop.configure(state="normal")
+        else:
+            self.lbl_mumu.configure(text="仍未检测到实例", foreground="#c00")
+            self.log("!! MuMu 仍未就绪，请稍后手动点开始")
 
     def on_stop(self):
         self.eng.stop()
@@ -393,14 +726,23 @@ class App:
 
     def on_test(self):
         self._on_pat()
-        ch = self.eng.pattern[0] if self.eng.pattern else "1"
+        self._on_timeline_edit()
+        ch = self.eng.timeline[0][0] if (self.var_tl.get() and self.eng.timeline) else (
+            self.eng.pattern[0] if self.eng.pattern else "1")
         ok = self.eng.press(ch)
         self.log(f"测试 {ch} -> {'ok' if ok else '失败'}")
 
     def on_detect(self):
-        self.eng.detect()
+        ok = self.eng.detect()
         self.eng.load_coords()
         self._refresh_coords()
+        self.lbl_mumu.configure(text="运行中" if ok else "未检测到运行中的实例",
+                                foreground="#1a7f37" if ok else "#c00")
+
+    def on_launch_mumu(self):
+        if self.eng.launch_mumu():
+            self.lbl_mumu.configure(text="已请求启动，等待就绪…", foreground="#b60")
+            self.root.after(8000, self.on_detect)
 
     def on_cal(self):
         rect = self.eng.window_rect()
@@ -439,7 +781,19 @@ class App:
         self.lbl_coords.configure(
             text="  ".join(f"{k}=({x},{y})" for k, (x, y) in sorted(self.eng.coords.items())))
 
-    # ---------------- io ----------------
+    # ---------------- 窗口 ----------------
+    def on_close(self):
+        self.quit_all()
+
+    def quit_all(self):
+        self.eng.stop()
+        self.save_settings()
+        self.profiles.save()
+        if self.hotkey:
+            self.hotkey.stop()
+        self.root.destroy()
+
+    # ---------------- 循环 ----------------
     def log(self, msg):
         self.q.put(msg)
 
@@ -456,42 +810,60 @@ class App:
 
     def _tick(self):
         self._drain()
+        # 热键事件
+        while True:
+            try:
+                ev = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if ev == "toggle":
+                self.toggle_window()
+
         st = "运行中" if self.eng.running else "已停止"
         self.lbl_state.configure(text=st, foreground="#1a7f37" if self.eng.running else "#a00")
         self.lbl_count.configure(
             text=f"轮数 {self.eng.rounds}   点击 {self.eng.sent}   {self.eng.rate():.1f} 次/秒")
         self.root.after(200, self._tick)
 
+    def toggle_window(self):
+        try:
+            if self.root.state() == "withdrawn" or not self.root.winfo_viewable():
+                self.show_window()
+            else:
+                self.hide_to_tray()
+        except Exception:
+            pass
+
+    def show_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def hide_to_tray(self):
+        self.save_settings()
+        self.root.withdraw()
+
+    # ---------------- 持久化 ----------------
     def _load_settings(self):
         try:
             d = json.load(open(SETTINGS_FILE, encoding="utf-8"))
-            self.var_pat.set(d.get("pattern", "123321"))
-            self.var_hz.set(str(d.get("hz", 6)))
-            self.var_gap.set(str(d.get("gap", 1)))
-            self.var_mode.set(d.get("mode", "adb"))
-            self._on_pat(); self._on_num(); self._on_mode()
+            if d.get("hotkey") in HOTKEYS:
+                self.var_hotkey.set(d["hotkey"])
         except Exception:
             pass
 
     def save_settings(self):
         try:
-            json.dump({"pattern": self.var_pat.get(), "hz": self.var_hz.get(),
-                       "gap": self.var_gap.get(), "mode": self.var_mode.get()},
-                      open(SETTINGS_FILE, "w", encoding="utf-8"), ensure_ascii=False)
+            data = {"config": self._collect_config(), "hotkey": self.var_hotkey.get()}
+            json.dump(data, open(SETTINGS_FILE, "w", encoding="utf-8"),
+                      ensure_ascii=False, indent=1)
         except Exception:
             pass
 
 
 def main():
     root = tk.Tk()
-    app = App(root)
-
-    def on_close():
-        app.eng.stop()
-        app.save_settings()
-        root.destroy()
-
-    root.protocol("WM_DELETE_WINDOW", on_close)
+    App(root)
     root.mainloop()
 
 

@@ -96,6 +96,15 @@ def adb_port(idx):
 MUMU_MANAGER = find_manager()
 ADB = adb_cmd()
 
+
+def find_launcher():
+    """MuMu 启动器（用于模拟器没开时拉起）。"""
+    if MUMU_MANAGER:
+        p = os.path.join(os.path.dirname(MUMU_MANAGER), "MuMuNxLauncher.exe")
+        if os.path.isfile(p):
+            return p
+    return None
+
 if __name__ == "__main__":
     print("MUMU_MANAGER =", MUMU_MANAGER or "(未找到，请设环境变量或写 mumu_local.json)")
     print("ADB          =", ADB)

@@ -33,3 +33,8 @@ t.sh
 build/
 dist/
 *.spec
+
+# 用户本地的安装副本和方案
+cccccccccccck/
+profiles.json
+.installed
