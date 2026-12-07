@@ -14,7 +14,7 @@ import winreg
 
 APP_NAME = "MumuClicker"
 APP_TITLE = "模拟器连点器"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 EXE_NAME = "MumuClicker.exe"
 
 LOCALAPPDATA = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))

@@ -23,7 +23,12 @@ import webbrowser
 from tkinter import messagebox, ttk
 
 import hotkey
-from mumu_common import MUMU_MANAGER, ADB, adb_port, data_dir, find_launcher, BUILD_TAG
+import importlib
+
+import mumu_common
+from mumu_common import (MUMU_MANAGER, ADB, adb_port, data_dir, find_launcher,
+                         BUILD_TAG, get_state, set_state, guess_instance,
+                         list_instances, run_cmd, save_local_cfg)
 
 PKG = "com.baitian.alx.alxsy.bt"
 SCREEN = (1920, 1080)
@@ -32,7 +37,7 @@ COORDS_FILE = os.path.join(data_dir(), "tap_coords.json")
 SETTINGS_FILE = os.path.join(data_dir(), "gui_settings.json")
 PROFILES_FILE = os.path.join(data_dir(), "profiles.json")
 REPO_URL = "https://github.com/Azcfh/mumu-clicker"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 try:
@@ -120,20 +125,7 @@ class Engine:
         if not MUMU_MANAGER:
             self.log("!! 没找到 MuMu，请设置 MUMU_MANAGER 或写 mumu_local.json")
             return False
-        try:
-            out = subprocess.run([MUMU_MANAGER, "info", "-v", "all"],
-                                 capture_output=True, text=True, encoding="utf-8",
-                                 errors="ignore", timeout=25)
-        except Exception as e:
-            self.log(f"!! 调用 MuMuManager 失败: {e}")
-            return False
-        try:
-            data = json.loads(out.stdout)
-        except Exception:
-            self.log("!! 读不到实例列表")
-            return False
-        insts = sorted((int(v.get("index", k)), v.get("name", ""))
-                       for k, v in data.items() if v.get("is_process_started"))
+        insts = [(i, n) for (i, n, running) in list_instances() if running]
         if not insts:
             self.log("!! 没有正在运行的实例")
             return False
@@ -144,32 +136,55 @@ class Engine:
         if hits:
             self.hwnd, self.title = hits[0]
         self.log(f"实例 {idx}  adb={self.serial}  窗口={'已找到' if hits else '隐藏/托盘（adb 模式照常可用）'}")
+        set_state("last_instance", idx)
         return True
 
     def running_instances(self):
-        if not MUMU_MANAGER:
-            return []
-        try:
-            out = subprocess.run([MUMU_MANAGER, "info", "-v", "all"],
-                                 capture_output=True, text=True, encoding="utf-8",
-                                 errors="ignore", timeout=20)
-            data = json.loads(out.stdout)
-            return [k for k, v in data.items() if v.get("is_process_started")]
-        except Exception:
-            return []
+        return [i for (i, name, running) in list_instances() if running]
 
     def launch_mumu(self):
         exe = find_launcher()
         if not exe:
-            self.log("!! 没找到 MuMu 启动器")
+            self.log("!! 没找到 MuMu 主程序（MuMuNxMain.exe）")
             return False
         try:
-            subprocess.Popen([exe], close_fds=True)
-            self.log(f"已启动 MuMu: {exe}")
+            if not self._mumu_app_running():
+                subprocess.Popen([exe, "--from-shortcut"],
+                                 cwd=os.path.dirname(exe), close_fds=True)
+                self.log("已启动 MuMu 主程序")
+            idx = get_state("last_instance")
+            if idx is None:
+                idx = guess_instance()
+            if idx is not None:
+                self.log(f"正在启动模拟器实例 {idx}…")
+                self._start_instance_async(int(idx))
+            else:
+                self.log("!! 没找到可用实例，请手动在 MuMu 里启动")
             return True
         except Exception as e:
             self.log(f"!! 启动 MuMu 失败: {e}")
             return False
+
+    @staticmethod
+    def _mumu_app_running():
+        code, out, _ = run_cmd(["tasklist", "/FI", "IMAGENAME eq MuMuNxMain.exe"], timeout=10)
+        if "MuMuNxMain.exe" in out:
+            return True
+        code, out, _ = run_cmd(["tasklist", "/FI", "IMAGENAME eq MuMuPlayer.exe"], timeout=10)
+        return "MuMuPlayer.exe" in out
+
+    def _start_instance_async(self, idx, tries=8):
+        def work():
+            for _ in range(tries):
+                time.sleep(3)
+                if not MUMU_MANAGER:
+                    return
+                run_cmd([MUMU_MANAGER, "control", "-v", str(idx), "launch"], timeout=30)
+                if self.running_instances():
+                    self.log(f"实例 {idx} 已启动")
+                    return
+            self.log(f"!! 实例 {idx} 启动超时")
+        threading.Thread(target=work, daemon=True).start()
 
     def _find_window(self, prefix):
         hits = []
@@ -529,6 +544,7 @@ class App:
         self.lbl_mumu.grid(row=2, column=1, sticky="w", padx=8)
         ttk.Button(page4, text="重新检测", command=self.on_detect).grid(row=3, column=0, sticky="w", pady=4)
         ttk.Button(page4, text="启动 MuMu", command=self.on_launch_mumu).grid(row=3, column=1, sticky="w", padx=8)
+        ttk.Button(page4, text="定位 MuMu…", command=self.on_locate_mumu).grid(row=3, column=2, sticky="w")
 
         # --- 关于页 ---
         page5 = ttk.Frame(nb, padding=12)
@@ -738,25 +754,37 @@ class App:
 
         if not self.eng.running_instances():
             if messagebox.askyesno("MuMu 未启动",
-                                   "没有检测到正在运行的 MuMu 实例。\n是否现在启动模拟器？"):
-                self.eng.launch_mumu()
-                self.lbl_mumu.configure(text="已请求启动，等待就绪…", foreground="#b60")
-                self.root.after(8000, self._retry_start)
+                                   "没有检测到正在运行的 MuMu 实例。" + chr(10) + "是否现在启动模拟器？"):
+                self._launch_and_wait(start_after=True)
             return
 
+        self._do_start()
+
+    def _do_start(self):
+        self.eng.detect()
         self.eng.start()
         self.btn_start.configure(text="▶ 应用修改", state="normal")
         self.btn_stop.configure(state="normal")
         self.on_save_profile()
 
-    def _retry_start(self):
-        if self.eng.detect():
+    def _launch_and_wait(self, start_after=False, left=25):
+        """拉起 MuMu 并轮询等待实例就绪（每 2 秒一次，最多约 50 秒）。"""
+        if left == 25:
+            if not self.eng.launch_mumu():
+                self.lbl_mumu.configure(text="启动失败", foreground="#c00")
+                return
+        if self.eng.running_instances():
             self.lbl_mumu.configure(text="运行中", foreground="#1a7f37")
-            self.eng.start()
-            self.btn_stop.configure(state="normal")
-        else:
-            self.lbl_mumu.configure(text="仍未检测到实例", foreground="#c00")
-            self.log("!! MuMu 仍未就绪，请稍后手动点开始")
+            self.log("MuMu 已就绪")
+            if start_after:
+                self._do_start()
+            return
+        if left <= 0:
+            self.lbl_mumu.configure(text="等待超时", foreground="#c00")
+            self.log("!! 等待 MuMu 超时，可稍后手动点开始")
+            return
+        self.lbl_mumu.configure(text=f"启动中，等待就绪… ({left})", foreground="#b60")
+        self.root.after(2000, self._launch_and_wait, start_after, left - 1)
 
     def on_stop(self):
         self.eng.stop()
@@ -778,10 +806,31 @@ class App:
         self.lbl_mumu.configure(text="运行中" if ok else "未检测到运行中的实例",
                                 foreground="#1a7f37" if ok else "#c00")
 
+    def on_locate_mumu(self):
+        """手动指定 MuMuManager.exe，适配非常规安装目录。"""
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(
+            title="选择 MuMuManager.exe（MuMu 安装目录下 nx_main 内）",
+            filetypes=[("MuMuManager", "MuMuManager.exe"), ("可执行文件", "*.exe")])
+        if not p:
+            return
+        if os.path.basename(p).lower() != "mumumanager.exe":
+            messagebox.showwarning("定位 MuMu", "请选择名为 MuMuManager.exe 的文件")
+            return
+        if not save_local_cfg({"mumu_manager": p}):
+            messagebox.showerror("定位 MuMu", "写入 mumu_local.json 失败，请检查目录权限")
+            return
+        importlib.reload(mumu_common)
+        global MUMU_MANAGER, ADB
+        MUMU_MANAGER = mumu_common.MUMU_MANAGER
+        ADB = mumu_common.ADB
+        self.log(f"已定位 MuMu：{p}")
+        self.on_detect()
+        self.eng.load_coords()
+        self._refresh_coords()
+
     def on_launch_mumu(self):
-        if self.eng.launch_mumu():
-            self.lbl_mumu.configure(text="已请求启动，等待就绪…", foreground="#b60")
-            self.root.after(8000, self.on_detect)
+        self._launch_and_wait(start_after=False)
 
     def on_cal(self):
         rect = self.eng.window_rect()

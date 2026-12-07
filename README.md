@@ -112,3 +112,19 @@ Copyright (C) 2026 **Azcfh**
 
 程序内「关于」页会显示许可证、版权信息和构建标记（`mumu-clicker-build-7f3a9c21-Azcfh`），
 可用于识别基于本项目的衍生版本。
+
+## 兼容性说明
+
+适配多种 MuMu 安装情况：
+
+| 情况 | 处理方式 |
+|---|---|
+| MuMu 12 / Nx（`MuMuNxMain.exe`） | 自动识别 |
+| 旧版 MuMu / MuMu Player（`MuMuPlayer.exe`） | 自动识别 |
+| 装在任意盘符 | 注册表 + 常见路径 + 浅层搜索 |
+| 非常规目录 | 设置页「定位 MuMu…」手动指定，写入 `mumu_local.json` |
+| 系统 adb 不在 PATH | 自动使用 MuMu 自带的 adb |
+| 中文/英文系统输出编码不同 | 自动尝试 UTF-8 / GBK |
+
+「启动 MuMu」会同时拉起主程序和上次使用的实例；没有记录时，
+按各实例 `data.vdi` 大小推测哪个装了游戏（通常就是你在用的那个）。
