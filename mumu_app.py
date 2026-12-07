@@ -32,10 +32,11 @@ def acquire_single_instance():
 
 # ---------------------------------------------------------------- 安装向导
 class InstallWindow:
-    def __init__(self, root):
+    def __init__(self, root, updating=False):
         self.root = root
         self.done = False
-        root.title(f"{installer.APP_TITLE} 安装")
+        self.updating = updating
+        root.title(f"{installer.APP_TITLE} {'更新' if updating else '安装'}")
         root.resizable(False, False)
         try:
             root.iconbitmap(resource_path("assets/icon.ico"))
@@ -47,11 +48,12 @@ class InstallWindow:
 
         ttk.Label(frm, text=installer.APP_TITLE,
                   font=("Microsoft YaHei UI", 16, "bold")).grid(row=0, column=0, sticky="w")
-        ttk.Label(frm, text=f"版本 {APP_VERSION}   ·   安装到本机",
-                  foreground="#666").grid(row=1, column=0, sticky="w", pady=(2, 12))
+        subtitle = (f"更新到 {APP_VERSION}（覆盖现有安装）" if updating
+                    else f"版本 {APP_VERSION}   ·   安装到本机")
+        ttk.Label(frm, text=subtitle, foreground="#666").grid(row=1, column=0, sticky="w", pady=(2, 12))
 
         ttk.Label(frm, text="安装位置").grid(row=2, column=0, sticky="w")
-        self.var_path = tk.StringVar(value=installer.DEFAULT_DIR)
+        self.var_path = tk.StringVar(value=installer.saved_install_dir() if updating else installer.DEFAULT_DIR)
         path_row = ttk.Frame(frm)
         path_row.grid(row=3, column=0, sticky="we", pady=(2, 12))
         e = ttk.Entry(path_row, textvariable=self.var_path, width=48)
@@ -74,7 +76,7 @@ class InstallWindow:
         btns = ttk.Frame(frm)
         btns.grid(row=6, column=0, sticky="e", pady=(12, 0))
         ttk.Button(btns, text="取消", command=self.cancel).grid(row=0, column=0, padx=(0, 8))
-        self.btn = ttk.Button(btns, text="安装", command=self.do_install)
+        self.btn = ttk.Button(btns, text="更新" if updating else "安装", command=self.do_install)
         self.btn.grid(row=0, column=1)
 
     def browse(self):
@@ -244,10 +246,10 @@ def main():
             pass
         return
 
-    # 未安装的 exe -> 走安装流程
-    if installer.is_frozen() and not installer.is_installed():
+    # 未安装，或从别处运行已安装版本 -> 走安装/更新流程
+    if installer.is_frozen() and (not installer.is_installed() or not installer.is_running_installed()):
         root = tk.Tk()
-        win = InstallWindow(root)
+        InstallWindow(root, updating=installer.is_installed())
         root.mainloop()
         return
 
