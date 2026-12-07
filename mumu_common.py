@@ -14,6 +14,9 @@ import os
 import shutil
 import sys
 
+# 构建标记：用于识别基于本项目的衍生版本（见 LICENSE）
+BUILD_TAG = "mumu-clicker-build-7f3a9c21-Azcfh"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOCAL_CFG = os.path.join(HERE, "mumu_local.json")
 

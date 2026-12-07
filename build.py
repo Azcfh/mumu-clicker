@@ -35,6 +35,7 @@ def main():
         "--windowed",
         "--name", NAME,
         "--icon", ICON,
+        "--version-file", "version_info.txt",
         "--add-data", "assets;assets",
         "--hidden-import", "pystray._win32",
         "--hidden-import", "PIL._tkinter_finder",
@@ -57,6 +58,11 @@ def main():
 
     exe = os.path.join("dist", NAME + ".exe")
     if os.path.isfile(exe):
+        # 末尾追加可检索的构建标记（PE 加载器忽略尾随数据）
+        tag = b"\r\nMUMU-CLICKER-CANARY 7f3a9c21 AZCFH GPL-3.0\r\n"
+        with open(exe, "ab") as f:
+            f.write(tag)
+
         size = os.path.getsize(exe) / 1024 / 1024
         print(f"\nOK -> {exe}  ({size:.1f} MB)")
     return 0

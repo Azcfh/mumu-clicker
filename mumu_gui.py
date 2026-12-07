@@ -19,10 +19,11 @@ import subprocess
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import messagebox, ttk
 
 import hotkey
-from mumu_common import MUMU_MANAGER, ADB, adb_port, data_dir, find_launcher
+from mumu_common import MUMU_MANAGER, ADB, adb_port, data_dir, find_launcher, BUILD_TAG
 
 PKG = "com.baitian.alx.alxsy.bt"
 SCREEN = (1920, 1080)
@@ -30,6 +31,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 COORDS_FILE = os.path.join(data_dir(), "tap_coords.json")
 SETTINGS_FILE = os.path.join(data_dir(), "gui_settings.json")
 PROFILES_FILE = os.path.join(data_dir(), "profiles.json")
+REPO_URL = "https://github.com/Azcfh/mumu-clicker"
+APP_VERSION = "1.0.4"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 try:
@@ -526,6 +529,40 @@ class App:
         self.lbl_mumu.grid(row=2, column=1, sticky="w", padx=8)
         ttk.Button(page4, text="重新检测", command=self.on_detect).grid(row=3, column=0, sticky="w", pady=4)
         ttk.Button(page4, text="启动 MuMu", command=self.on_launch_mumu).grid(row=3, column=1, sticky="w", padx=8)
+
+        # --- 关于页 ---
+        page5 = ttk.Frame(nb, padding=12)
+        nb.add(page5, text="  关于  ")
+        ttk.Label(page5, text="模拟器连点器",
+                  font=("Microsoft YaHei UI", 14, "bold")).grid(row=0, column=0, sticky="w")
+        ttk.Label(page5, text=f"版本 {APP_VERSION}", foreground="#666").grid(
+            row=1, column=0, sticky="w", pady=(0, 12))
+
+        ttk.Label(page5, text="许可证").grid(row=2, column=0, sticky="w")
+        ttk.Label(page5, text="GNU General Public License v3.0 (GPL-3.0-only)",
+                  font=("Consolas", 9)).grid(row=2, column=1, sticky="w", padx=10)
+        ttk.Label(page5, text="版权").grid(row=3, column=0, sticky="w", pady=4)
+        ttk.Label(page5, text="Copyright (C) 2026 Azcfh",
+                  font=("Consolas", 9)).grid(row=3, column=1, sticky="w", padx=10)
+
+        ttk.Label(page5, text="项目地址").grid(row=4, column=0, sticky="w", pady=4)
+        link = ttk.Label(page5, text=REPO_URL, foreground="#0a66c2", cursor="hand2",
+                         font=("Consolas", 9))
+        link.grid(row=4, column=1, sticky="w", padx=10)
+        link.bind("<Button-1>", lambda e: webbrowser.open(REPO_URL))
+
+        ttk.Separator(page5, orient="horizontal").grid(
+            row=5, column=0, columnspan=2, sticky="we", pady=12)
+        ttk.Label(page5, text="构建标记", foreground="#888").grid(row=6, column=0, sticky="w")
+        tag = tk.Entry(page5, width=40, font=("Consolas", 9), relief="flat",
+                       readonlybackground="#f4f4f4")
+        tag.insert(0, BUILD_TAG)
+        tag.configure(state="readonly")
+        tag.grid(row=6, column=1, sticky="w", padx=10)
+        ttk.Label(page5, text="本软件以 GPL-3.0 发布：可自由使用、修改、分发，"
+                             "但修改后分发必须以相同许可证开源，并保留版权声明。",
+                  foreground="#666", justify="left").grid(
+            row=7, column=0, columnspan=2, sticky="w", pady=(12, 0))
 
         # --- 点击方式 ---
         box = ttk.LabelFrame(outer, text="点击方式", padding=6)
