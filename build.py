@@ -37,6 +37,14 @@ def main():
         "--hidden-import", "pystray._win32",
         "--hidden-import", "PIL._tkinter_finder",
         "--collect-submodules", "pystray",
+        # 项目完全不用 numpy/scipy 等，PIL 的 hook 会误拉进来（~8MB）
+        "--exclude-module", "numpy",
+        "--exclude-module", "scipy",
+        "--exclude-module", "pandas",
+        "--exclude-module", "matplotlib",
+        "--exclude-module", "pytest",
+        "--exclude-module", "setuptools",
+        "--exclude-module", "pip",
         "mumu_app.py",
     ]
     print(" ".join(args))

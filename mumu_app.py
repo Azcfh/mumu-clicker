@@ -51,9 +51,13 @@ class InstallWindow:
                   foreground="#666").grid(row=1, column=0, sticky="w", pady=(2, 12))
 
         ttk.Label(frm, text="安装位置").grid(row=2, column=0, sticky="w")
-        self.var_path = tk.StringVar(value=installer.INSTALL_DIR)
-        e = ttk.Entry(frm, textvariable=self.var_path, state="readonly", width=54)
-        e.grid(row=3, column=0, sticky="we", pady=(2, 12))
+        self.var_path = tk.StringVar(value=installer.DEFAULT_DIR)
+        path_row = ttk.Frame(frm)
+        path_row.grid(row=3, column=0, sticky="we", pady=(2, 12))
+        e = ttk.Entry(path_row, textvariable=self.var_path, width=48)
+        e.grid(row=0, column=0, sticky="we")
+        path_row.columnconfigure(0, weight=1)
+        ttk.Button(path_row, text="浏览…", width=8, command=self.browse).grid(row=0, column=1, padx=(6, 0))
 
         box = ttk.LabelFrame(frm, text="选项", padding=8)
         box.grid(row=4, column=0, sticky="we")
@@ -73,14 +77,37 @@ class InstallWindow:
         self.btn = ttk.Button(btns, text="安装", command=self.do_install)
         self.btn.grid(row=0, column=1)
 
+    def browse(self):
+        from tkinter import filedialog
+        d = filedialog.askdirectory(title="选择安装位置", initialdir=self.var_path.get() or installer.DEFAULT_DIR)
+        if d:
+            # 统一用反斜杠，避免路径混用
+            self.var_path.set(os.path.normpath(d))
+
     def do_install(self):
+        target = (self.var_path.get() or "").strip()
+        if not target:
+            self.lbl.configure(text="请填写安装位置", foreground="#c00")
+            return
+        target = os.path.normpath(os.path.abspath(target))
+        try:
+            os.makedirs(target, exist_ok=True)
+            probe = os.path.join(target, ".write_test")
+            with open(probe, "w") as f:
+                f.write("ok")
+            os.remove(probe)
+        except Exception as e:
+            self.lbl.configure(text=f"该位置不可写: {e}", foreground="#c00")
+            return
+
         self.btn.configure(state="disabled")
-        self.lbl.configure(text="正在安装…")
+        self.lbl.configure(text="正在安装…", foreground="#1a7f37")
         self.root.update_idletasks()
 
         def work():
             try:
                 exe = installer.install(
+                    install_dir=target,
                     desktop_shortcut=self.var_desktop.get(),
                     start_menu=self.var_menu.get(),
                     autostart=self.var_auto.get(),
@@ -124,7 +151,7 @@ class Launcher(mumu_gui.App):
         self._make_tray()
         self.log(f"{installer.APP_TITLE} v{APP_VERSION} 已启动")
         if installer.is_frozen():
-            self.log(f"安装目录: {installer.INSTALL_DIR}")
+            self.log(f"安装目录: {installer.saved_install_dir()}")
 
     # ---------- 托盘 ----------
     def _make_tray(self):
@@ -140,7 +167,7 @@ class Launcher(mumu_gui.App):
                 self.root.after(0, self._tray_toggle)
 
             def open_dir():
-                os.startfile(installer.INSTALL_DIR if installer.is_installed() else os.path.dirname(__file__))
+                os.startfile(installer.saved_install_dir() if installer.is_installed() else os.path.dirname(os.path.abspath(__file__)))
 
             def quit_app():
                 self.root.after(0, self.quit_all)
